@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
@@ -58,21 +59,47 @@ if (builder.Environment.IsDevelopment())
             //本機練習用 HTTP 時，才加 DisableTransportSecurityRequirement()；正式環境保留 UseAspNetCore()，讓 OpenIddict 要求 HTTPS。
             options.UseAspNetCore().DisableTransportSecurityRequirement();  
 
-            options.AddEventHandler<OpenIddictServerEvents.HandleTokenRequestContext>(handler =>
-                handler.UseInlineHandler(context =>
+            options.AddEventHandler<OpenIddictServerEvents.HandleTokenRequestContext>(handler => //廠商的換 Token 請求通過驗證後，請執行我下面寫的程式
+                handler.UseInlineHandler(context => //事件發生時，執行我直接寫在 { ... }
                 {
-                    // 執行到這裡時，OpenIddict 已驗證廠商。這裡只告訴它
+                    // 執行到這裡時，走到這裡時，OpenIddict 已經驗過廠商的帳密。這裡只告訴它
                     // Token 代表誰、有何權限，以及要發給哪支 API。
-                    var identity = new ClaimsIdentity("ClientCredentials");
-                    identity.SetClaim(Claims.Subject, context.Request.ClientId);
+                    var identity = new ClaimsIdentity("ClientCredentials"); //"ClientCredentials" 是你給這個身分的驗證方式名稱，會存到 identity.AuthenticationType
+                    identity.SetClaim(Claims.Subject, context.Request.ClientId); //廠商的 client_id 寫進 identity，表示這張 Token 要代表哪個廠商。
 
                     var principal = new ClaimsPrincipal(identity);
-                    principal.SetScopes(context.Request.GetScopes());
-                    principal.SetResources("orders-api"); // 對應 JWT 的 aud。
+                    principal.SetScopes(context.Request.GetScopes()); // 這次請求已通過檢查的權限記到 principal 上，讓 OpenIddict 發 Token 時知道要放哪些 scope。
+                    principal.SetResources("orders-api"); // 對廠商說此token只適用於訂單類場所使用
+
+                    // 在訂單系統那要寫以下過濾
+                    //.AddJwtBearer("PartnerBearer", options =>
+                    // {
+                    //     options.Authority = "https://你的授權伺服器";
+                    //     options.Audience = "orders-api"; // 設定這支 API 接受的 aud
+                    // });
+
+                    //principal（ClaimsPrincipal，證件夾）
+                    //└── identity（ClaimsIdentity，廠商證件）
+                    //    ├── AuthenticationType = "ClientCredentials"
+                    //    └── Claims
+                    //        ├── sub = "partner-app"   ← 代表誰
+                    //        ├── oi_scp = "orders.read"   ← 可以做什麼
+                    //        └── oi_rsrc = "orders-api"    ← 要給哪支 API 使用
 
                     // 把身分交回框架，由它簽發 Token 並組成 OAuth 回應。
                     context.SignIn(principal);
-                    return default;
+
+                    // 廠商收到的 access_token 是一整串用 . 分成三段的文字。
+                    //{
+                    //    "iss": "http://localhost:5002/", 誰發的。這裡是你的 TokenDemo。
+                    //    "sub": "partner-app", 這張 Token 代表誰。你在 identity.SetClaim(...) 填入 partner-app。
+                    //    "client_id": "partner-app", 哪個應用程式來申請。在這次 Client Credentials 流程裡，它和 sub 都是 partner-app。
+                    //    "aud": "orders-api", 	對廠商說此token只適用於訂單類場所使用
+                    //    "scope": "orders.read", 	可以做什麼。這裡是 orders.read。
+                    //    "iat": 1800000000, 	何時簽發
+                    //    "exp": 1800000300     何時到期
+                    //}
+                    return default; // 結束這段 handler
                 }));
         });
 }
@@ -87,6 +114,15 @@ if (app.Environment.IsDevelopment())
     var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
 
     // client_id 像應用程式的帳號，client_secret 像密碼，這組只供本機練習。
+
+    //applications.CreateAsync(...)
+    //    ↓ OpenIddict 管理服務請儲存服務新增廠商
+    //OpenIddict 的 EF Core 儲存服務
+    //    ↓ 按 UseDbContext<TokenDbContext>() 的設定取用
+    //TokenDbContext
+    //    ↓ 按 UseInMemoryDatabase("TokenDemo") 的設定儲存
+    //記憶體資料庫 TokenDemo
+
     await applications.CreateAsync(new OpenIddictApplicationDescriptor
     {
         ClientId = "partner-app",
