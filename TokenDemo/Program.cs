@@ -127,7 +127,7 @@ if (app.Environment.IsDevelopment())
     {
         ClientId = "partner-app",
         ClientSecret = "local-demo-secret",
-        ClientType = ClientTypes.Confidential,
+        ClientType = ClientTypes.Confidential, //這個廠商是能在後端保管密鑰的客戶端
         Permissions =
         {
             Permissions.Endpoints.Token,
